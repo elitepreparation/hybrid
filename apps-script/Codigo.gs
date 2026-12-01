@@ -83,14 +83,16 @@ function cacheado(clave, segundos, fn, saltar) {
 // instalarCalentamiento() desde el editor. Si se pasa de la cuota diaria de Google, la web sigue andando, solo que más lenta.
 function calentarCache() {
   var hora = Number(Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "H"));
-  if (hora < 6) return;
+  if (hora < 6) { Logger.log("Calentamiento omitido: son las " + hora + " h (zona " + Session.getScriptTimeZone() + ")"); return; }
   var inicio = Date.now();
+  Logger.log("Calentamiento: empieza a las " + hora + " h");
   function seguir() { return Date.now() - inicio < 240000; } // nunca más de 4 minutos por pasada
   cacheado("videos", TTL_CACHE, getVideos, true);
   cacheado("stats", TTL_CACHE, getStatsPublicas, true);
   ["OPEN", "PRO"].forEach(function (n) { if (seguir()) planGuardado(n, "", true); });
+  Logger.log("Calentamiento: videos, estadísticas y planes Open/Pro listos en " + Math.round((Date.now() - inicio) / 1000) + " s");
   var libro = planillaAlumnos();
-  if (!libro) return;
+  if (!libro) { Logger.log("Calentamiento: no se encontró la planilla de alumnos"); return; }
   var hoja = libro.getSheets()[0];
   var ult = hoja.getLastRow();
   if (ult < 2) return;
