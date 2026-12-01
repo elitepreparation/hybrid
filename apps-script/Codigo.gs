@@ -13,12 +13,12 @@ function doGet(e) {
     // videos, planes y estadísticas se guardan 5 minutos: leer Drive y Hojas tarda varios segundos.
     // Para ver un cambio al instante (probar una planilla recién editada) se agrega &fresh=1 a la dirección.
     var fresco = e.parameter.fresh === "1";
-    if (action === "videos") out = cacheado("videos", TTL_CACHE, getVideos, fresco);
+    if (action === "videos") out = cacheado("videos", TTL_LARGO, getVideos, fresco);
     else if (action === "plan") {
       var nivelPedido = String(e.parameter.nivel || "OPEN").toUpperCase();
       out = planGuardado(nivelPedido, nivelPedido === "PERSONALIZADO" ? e.parameter.nombre : "", fresco);
     }
-    else if (action === "stats") out = cacheado("stats", TTL_CACHE, getStatsPublicas, fresco);
+    else if (action === "stats") out = cacheado("stats", TTL_LARGO, getStatsPublicas, fresco);
     else if (action === "evento") out = registrarEvento(e.parameter.e);
     else out = { ok: false, error: "accion desconocida" };
   } catch (err) {
@@ -52,6 +52,7 @@ function doPost(e) {
 // Los datos que más se piden se guardan 15 minutos y un "calentador" (calentarCache) los renueva cada 10, así casi nunca
 // hay que leer Drive y Hojas en frío. TTL_CACHE es esos 15 minutos.
 var TTL_CACHE = 900;
+var TTL_LARGO = 3600; // videos y estadísticas: duran más porque casi no cambian
 
 // el plan de un nivel (o del alumno personalizado), usando la memoria del servidor; fresco = true lo vuelve a leer
 function planGuardado(nivel, nombre, fresco) {
@@ -87,8 +88,13 @@ function calentarCache() {
   var inicio = Date.now();
   Logger.log("Calentamiento: empieza a las " + hora + " h");
   function seguir() { return Date.now() - inicio < 240000; } // nunca más de 4 minutos por pasada
-  cacheado("videos", TTL_CACHE, getVideos, true);
-  cacheado("stats", TTL_CACHE, getStatsPublicas, true);
+  // videos y estadísticas casi no cambian: se renuevan cada ~30 minutos (no en cada pasada) para gastar menos cuota de Google
+  var memoria = CacheService.getScriptCache();
+  if (!memoria.get("calentado_videos")) {
+    cacheado("videos", TTL_LARGO, getVideos, true);
+    cacheado("stats", TTL_LARGO, getStatsPublicas, true);
+    try { memoria.put("calentado_videos", "1", 1500); } catch (err) {}
+  }
   ["OPEN", "PRO"].forEach(function (n) { if (seguir()) planGuardado(n, "", true); });
   Logger.log("Calentamiento: videos, estadísticas y planes Open/Pro listos en " + Math.round((Date.now() - inicio) / 1000) + " s");
   var libro = planillaAlumnos();
