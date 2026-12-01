@@ -13,17 +13,12 @@ function doGet(e) {
     // videos, planes y estadísticas se guardan 5 minutos: leer Drive y Hojas tarda varios segundos.
     // Para ver un cambio al instante (probar una planilla recién editada) se agrega &fresh=1 a la dirección.
     var fresco = e.parameter.fresh === "1";
-    if (action === "videos") out = cacheado("videos", 300, getVideos, fresco);
+    if (action === "videos") out = cacheado("videos", TTL_CACHE, getVideos, fresco);
     else if (action === "plan") {
       var nivelPedido = String(e.parameter.nivel || "OPEN").toUpperCase();
-      if (nivelPedido === "PERSONALIZADO") {
-        var nombrePedido = String(e.parameter.nombre || "");
-        out = cacheado("plan|P|" + nombrePedido.trim().toLowerCase().slice(0, 120), 300, function () { return getPlanPersonalizado(nombrePedido); }, fresco);
-      } else {
-        out = cacheado("plan|" + nivelPedido, 300, function () { return getPlan(nivelPedido); }, fresco);
-      }
+      out = planGuardado(nivelPedido, nivelPedido === "PERSONALIZADO" ? e.parameter.nombre : "", fresco);
     }
-    else if (action === "stats") out = cacheado("stats", 600, getStatsPublicas, fresco);
+    else if (action === "stats") out = cacheado("stats", TTL_CACHE, getStatsPublicas, fresco);
     else if (action === "evento") out = registrarEvento(e.parameter.e);
     else out = { ok: false, error: "accion desconocida" };
   } catch (err) {
@@ -54,6 +49,19 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 
+// Los datos que más se piden se guardan 15 minutos y un "calentador" (calentarCache) los renueva cada 10, así casi nunca
+// hay que leer Drive y Hojas en frío. TTL_CACHE es esos 15 minutos.
+var TTL_CACHE = 900;
+
+// el plan de un nivel (o del alumno personalizado), usando la memoria del servidor; fresco = true lo vuelve a leer
+function planGuardado(nivel, nombre, fresco) {
+  if (nivel === "PERSONALIZADO") {
+    var n = String(nombre || "");
+    return cacheado("plan|P|" + n.trim().toLowerCase().slice(0, 120), TTL_CACHE, function () { return getPlanPersonalizado(n); }, fresco);
+  }
+  return cacheado("plan|" + nivel, TTL_CACHE, function () { return getPlan(nivel); }, fresco);
+}
+
 // guarda la respuesta de fn() en la memoria del servidor por "segundos"; si ya está guardada, la devuelve al instante.
 // Solo se guardan respuestas correctas. saltar = true ignora lo guardado y lo vuelve a calcular.
 function cacheado(clave, segundos, fn, saltar) {
@@ -68,6 +76,39 @@ function cacheado(clave, segundos, fn, saltar) {
     if (out && out.ok && s.length < 90000) cache.put(clave, s, segundos);
   } catch (err) {}
   return out;
+}
+
+// "Calentador": cada 10 minutos (entre las 6 y las 24 h) vuelve a leer videos, estadísticas y los planes y los deja guardados
+// en memoria, así el primer alumno que entra no espera la lectura en frío (3 a 6 segundos). Se instala una sola vez con
+// instalarCalentamiento() desde el editor. Si se pasa de la cuota diaria de Google, la web sigue andando, solo que más lenta.
+function calentarCache() {
+  var hora = Number(Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "H"));
+  if (hora < 6) return;
+  var inicio = Date.now();
+  function seguir() { return Date.now() - inicio < 240000; } // nunca más de 4 minutos por pasada
+  cacheado("videos", TTL_CACHE, getVideos, true);
+  cacheado("stats", TTL_CACHE, getStatsPublicas, true);
+  ["OPEN", "PRO"].forEach(function (n) { if (seguir()) planGuardado(n, "", true); });
+  var libro = planillaAlumnos();
+  if (!libro) return;
+  var hoja = libro.getSheets()[0];
+  var ult = hoja.getLastRow();
+  if (ult < 2) return;
+  var filas = hoja.getRange(2, 1, ult - 1, 4).getValues(); // nombre, mail, clave, nivel
+  var hechos = {};
+  filas.forEach(function (f) {
+    var nombre = String(f[0] || "").trim();
+    if (!nombre || String(f[3] || "").trim().toUpperCase() !== "PERSONALIZADO" || hechos[nombre.toLowerCase()] || !seguir()) return;
+    hechos[nombre.toLowerCase()] = true;
+    try { planGuardado("PERSONALIZADO", nombre, true); } catch (err) {}
+  });
+  Logger.log("Calentamiento: " + Object.keys(hechos).length + " planes personalizados en " + Math.round((Date.now() - inicio) / 1000) + " s");
+}
+
+function instalarCalentamiento() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === "calentarCache") ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger("calentarCache").timeBased().everyMinutes(10).create();
+  Logger.log("Calentamiento instalado: cada 10 minutos.");
 }
 
 function rootFolder() {
@@ -341,9 +382,17 @@ function getAlumnoLogin(email, clave) {
   if (new Date() > vencimiento) return { ok: false, error: "vencido" };
 
   var nivel = String(r[3] || "").trim().toUpperCase();
+  // el plan viaja junto con el ingreso (casi siempre ya está guardado en memoria): así el alumno no espera un segundo pedido
+  var plan;
+  try {
+    var nombreAlumno = String(r[0] || "").trim();
+    if (nivel === "PERSONALIZADO") plan = planGuardado("PERSONALIZADO", nombreAlumno, false);
+    else if (nivel === "OPEN" || nivel === "PRO") plan = planGuardado(nivel, "", false);
+  } catch (err) { plan = undefined; }
   return {
     ok: true,
     nombre: String(r[0] || "").trim(),
+    plan: (plan && plan.ok) ? plan : undefined,
     nivel: (nivel === "OPEN" || nivel === "PRO" || nivel === "PERSONALIZADO") ? nivel : "",
     vencimiento: vencimiento.toISOString(),
     perfil: parseJSONSeguro(r[5]),
@@ -869,11 +918,9 @@ function diasPlanificados(nivel, nombre, memo) {
     var semanas;
     if (nivel === "PERSONALIZADO") {
       if (Date.now() - memo.inicio > 40000) return 0; // si hay muchísimos alumnos, no se alarga el pedido
-      var libro = planillaPersonalizada();
-      var hoja = libro ? buscarHojaPorNombre(libro, nombre) : null;
-      semanas = hoja ? parsePlanificacion(hoja) : [];
+      semanas = (planGuardado("PERSONALIZADO", nombre, false) || {}).semanas || []; // el mismo plan que ve el alumno, ya guardado en memoria
     } else if (nivel === "OPEN" || nivel === "PRO") {
-      if (!memo[nivel]) memo[nivel] = { semanas: cacheado("plan|" + nivel, 300, function () { return getPlan(nivel); }).semanas || [] };
+      if (!memo[nivel]) memo[nivel] = { semanas: (planGuardado(nivel, "", false) || {}).semanas || [] };
       semanas = memo[nivel].semanas;
     } else return 0;
     if (!semanas.length) return 0;

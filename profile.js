@@ -319,6 +319,12 @@
             if (data.registros) setJSON(KEYS.log, data.registros);
             if (data.reinicio) localStorage.setItem(KEYS.reinicio, data.reinicio);
             if (data.historial) setJSON(KEYS.hist, data.historial);
+            // el plan viene con el ingreso: se guarda ya, así la planilla aparece sin esperar otro pedido al servidor
+            if (data.plan && data.plan.ok && data.nivel) {
+              var guardadosLogin = getJSON(KEYS.plan) || {};
+              guardadosLogin[data.nivel] = data.plan;
+              try { setJSON(KEYS.plan, guardadosLogin); } catch (err) {}
+            }
             if (getJSON(KEYS.profile)) { renderDashboard(); irA("plan"); }
             else { showView("view-form"); }
           } else if (data.error === "vencido") {
