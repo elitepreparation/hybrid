@@ -64,6 +64,7 @@
     plan: "complex180_plan", // última planificación recibida de cada nivel (para entrenar sin señal)
     videos: "complex180_videos", // última lista de videos recibida
     pend: "complex180_pend", // hay registros sin subir al servidor (se reintenta al volver la señal)
+    cumple: "complex180_cumple", // año en que ya vio (o cerró) el saludo de cumpleaños
     vista: "complex180_vista", // semana y día que estaba mirando, para seguir ahí si recarga la página
     inicio: "complex180_inicio", // fecha (aaaa-mm-dd) en que empieza su Semana 1, la carga Gaby en "Alumnos - claves"
     hist: "complex180_hist", // meses anteriores guardados (copia del servidor)
@@ -1737,11 +1738,11 @@
   }
 
   // ---- Festejo al completar un día: confeti y globos durante ~2 segundos ----
-  function festejar() {
+  function festejar(mensaje) {
     var cont = document.createElement("div");
     cont.className = "festejo";
     cont.setAttribute("aria-hidden", "true");
-    var html = '<div class="festejo-msg">¡Día completado!</div>';
+    var html = '<div class="festejo-msg">' + escHtml(mensaje || "¡Día completado!") + '</div>';
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
       var colores = ["#1a5fe0", "#0b2f7a", "#f5b700", "#e63946", "#2ecc71", "#ff7a00", "#8e44ad"];
       var al = function (a, b) { return a + Math.random() * (b - a); };
@@ -1778,6 +1779,67 @@
     });
   }
 
+  // cartel de feliz cumpleaños: aparece el día del cumpleaños (el 29/2 se festeja el 28/2 en años sin bisiesto)
+  function esCumpleHoy(cumple) {
+    var m = /^(d{4})-(d{2})-(d{2})$/.exec(cumple || "");
+    if (!m) return false;
+    var hoy = new Date(), mes = +m[2], dia = +m[3];
+    var bisiesto = new Date(hoy.getFullYear(), 1, 29).getMonth() === 1;
+    if (mes === 2 && dia === 29 && !bisiesto) dia = 28;
+    return hoy.getMonth() + 1 === mes && hoy.getDate() === dia;
+  }
+
+  function renderCumple() {
+    var cartel = $("[data-cumple]");
+    if (!cartel) return;
+    var p = getJSON(KEYS.profile) || {};
+    var anio = String(new Date().getFullYear());
+    var visto = localStorage.getItem(KEYS.cumple) === anio;
+    var hoyEs = esCumpleHoy(p.cumple);
+    cartel.hidden = !hoyEs || visto;
+    if (cartel.hidden) return;
+    $("[data-cumple-nombre]").textContent = String(p.apodo || p.nombre || "").trim();
+    // el confeti sale una sola vez (si recarga la página el cartel sigue, pero sin repetir la animación)
+    if (sessionStorage.getItem("complex180_cumple_confeti") !== anio) {
+      try { sessionStorage.setItem("complex180_cumple_confeti", anio); } catch (err) {}
+      festejarCumple(String(p.apodo || p.nombre || "").trim());
+    }
+  }
+
+  // festejo grande de cumpleaños: mensaje en pantalla, fuegos artificiales, confeti en oleadas y muchos globos (unos 8 segundos)
+  function festejarCumple(nombre) {
+    var cont = document.createElement("div");
+    cont.className = "festejo festejo--cumple";
+    cont.setAttribute("aria-hidden", "true");
+    var html = '<div class="festejo-msg festejo-msg--cumple"><small>¡Feliz cumpleaños!</small><span>' + escHtml(nombre) + '</span></div>';
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      var colores = ["#1a5fe0", "#0b2f7a", "#f5b700", "#e63946", "#2ecc71", "#ff7a00", "#8e44ad", "#ff4fa3", "#00c2d1"];
+      var al = function (a, b) { return a + Math.random() * (b - a); };
+      var i, k;
+      for (i = 0; i < 8; i++) { // fuegos artificiales: cada explosión son 24 chispas que salen en círculo
+        var x = al(10, 90), y = al(10, 46), d = (0.3 + i * 0.85 + al(0, .3)).toFixed(2), col = colores[(i * 2) % colores.length];
+        for (k = 0; k < 24; k++) {
+          var ang = (k / 24) * Math.PI * 2, dist = al(70, 140);
+          html += '<i class="cumple-chispa" style="left:' + x.toFixed(1) + '%;top:' + y.toFixed(1) + '%;background:' + col +
+            ';--dx:' + (Math.cos(ang) * dist).toFixed(0) + 'px;--dy:' + (Math.sin(ang) * dist).toFixed(0) + 'px;--d:' + d + 's"></i>';
+        }
+      }
+      for (i = 0; i < 160; i++) { // confeti en oleadas
+        html += '<i class="festejo-confeti" style="left:' + al(0, 100).toFixed(1) + '%;background:' + colores[i % colores.length] +
+          ';width:' + al(6, 12).toFixed(0) + 'px;height:' + al(9, 18).toFixed(0) + 'px;--d:' + al(0, 4.8).toFixed(2) + 's;--t:' + al(2.2, 3.6).toFixed(2) +
+          's;--r:' + al(-900, 900).toFixed(0) + 'deg"></i>';
+      }
+      for (i = 0; i < 38; i++) { // globos de distintos tamaños
+        var w = al(44, 78);
+        html += '<b class="festejo-globo" style="left:' + al(2, 94).toFixed(1) + '%;background:' + colores[(i + 3) % colores.length] +
+          ';width:' + w.toFixed(0) + 'px;height:' + (w * 1.25).toFixed(0) + 'px;--d:' + al(0, 4).toFixed(2) + 's;--t:' + al(3.4, 5.2).toFixed(2) + 's"></b>';
+      }
+    }
+    cont.innerHTML = html;
+    document.body.appendChild(cont);
+    setTimeout(function () { cont.remove(); }, 9500);
+  }
+
   function renderDashboard() {
     var avisoApto = $("[data-apto-aviso]");
     if (avisoApto) avisoApto.hidden = !!(getJSON(KEYS.profile) || {}).fotoAptoUrl;
@@ -1787,8 +1849,16 @@
     $$("[data-dash-panel]").forEach(function (p) { p.hidden = (p.dataset.dashPanel !== "plan"); });
     marcarSeccion("plan");
     setNivelActivo(nivel);
+    renderCumple();
     iniciarSeguimiento();
   }
+
+  document.addEventListener("click", function (e) {
+    if (!(e.target.closest && e.target.closest("[data-cumple-cerrar]"))) return;
+    try { localStorage.setItem(KEYS.cumple, String(new Date().getFullYear())); } catch (err) {}
+    var c = $("[data-cumple]");
+    if (c) c.hidden = true;
+  });
 
   function boot() {
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () {});

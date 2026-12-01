@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=20261022i">
+<link rel="stylesheet" href="styles.css?v=20261201b">
 </head>
 <body>
 <a href="#main" class="skip-link">Saltar al contenido</a>
@@ -209,6 +209,13 @@
           </div>
         </div>
 
+        <section class="cumple-card" data-cumple aria-label="Feliz cumpleaños" hidden>
+          <button type="button" class="cumple-x" data-cumple-cerrar aria-label="Cerrar el saludo">×</button>
+          <p class="kicker">Hoy es tu día</p>
+          <h2>¡Feliz cumpleaños, <span data-cumple-nombre></span>!</h2>
+          <p class="cumple-txt">Gracias por entrenar con nosotros. Que tengas un día increíble y que este año venga con muchas marcas nuevas.<br><b>Gaby y todo el equipo de Elite Preparation</b></p>
+        </section>
+
         <section class="hoy-card" data-hoy-card aria-label="Hoy te toca" hidden>
           <div class="hoy-info">
             <p class="kicker" data-hoy-kicker>Hoy te toca</p>
@@ -302,6 +309,6 @@
 </footer>
 
 <script defer src="lib/manifest.js?v=20261009a"></script>
-<script defer src="profile.js?v=20261106b"></script>
+<script defer src="profile.js?v=20261201b"></script>
 </body>
 </html>
