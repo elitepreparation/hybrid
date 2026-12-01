@@ -1781,7 +1781,7 @@
 
   // cartel de feliz cumpleaños: aparece el día del cumpleaños (el 29/2 se festeja el 28/2 en años sin bisiesto)
   function esCumpleHoy(cumple) {
-    var m = /^(d{4})-(d{2})-(d{2})$/.exec(cumple || "");
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cumple || "");
     if (!m) return false;
     var hoy = new Date(), mes = +m[2], dia = +m[3];
     var bisiesto = new Date(hoy.getFullYear(), 1, 29).getMonth() === 1;
