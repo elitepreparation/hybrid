@@ -864,7 +864,7 @@
       html += grupos.map(function (g) { return bloque(g.nombre || "Entrenamiento", g.items); }).join("");
       return '<div class="pp-dia"><div class="pp-dia-h"><h2>' + escHtml(d.dia) + '</h2><span>' + escHtml(focosDe(d).join(" · ")) + '</span></div>' + html + '</div>';
     }).join("");
-    return '<div class="pp-hoja"><div class="pp-cab"><img src="assets/img/logo-transparent.png" alt="Elite Preparation">' +
+    return '<div class="pp-hoja"><div class="pp-cab"><img src="assets/img/logo-transparent.png?v=20261201a" alt="Elite Preparation">' +
       '<div class="pp-alumno"><b>' + escHtml(nombreVisible(p) || "Alumno") + '</b><span>' + escHtml(NIVEL_LABEL[nivel] || nivel) + '</span></div></div>' +
       '<div class="pp-cuerpo"><div class="pp-titulo"><h1>Semana ' + semana + (soloDia ? ' · ' + escHtml(soloDia) : '') + '</h1></div>' + diasHtml + '</div>' +
       '<div class="pp-pie"><span>Elite Preparation</span><span>Descargado el ' + hoyTxt + '</span></div></div>';
@@ -913,7 +913,7 @@
       }
     });
     // el logo se baja una vez con señal para que la descarga también salga sin internet
-    try { new Image().src = "assets/img/logo-transparent.png"; } catch (err) {}
+    try { new Image().src = "assets/img/logo-transparent.png?v=20261201a"; } catch (err) {}
   }
 
   // al recargar la página, vuelve a la altura donde estaba (una sola vez, cuando ya se dibujó el día)
