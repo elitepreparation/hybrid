@@ -132,8 +132,15 @@ function subFolder(parent, name) {
 
 // ponytail: setSharing en cada request; si algún día hay muchos archivos y esto pesa,
 // chequear getSharingAccess() antes o compartir la carpeta raíz una sola vez.
+// compartir un archivo es lento: se hace una vez y se recuerda 6 horas (antes se repetía en cada video, cada vez)
 function linkShare(file) {
-  try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (err) {}
+  try {
+    var memoria = CacheService.getScriptCache();
+    var clave = "compartido|" + file.getId();
+    if (memoria.get(clave)) return;
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    memoria.put(clave, "1", 21600);
+  } catch (err) {}
 }
 
 // junta los videos de una carpeta y, si tiene subcarpetas (como Movilidad, que Gaby
@@ -222,9 +229,23 @@ function getPlan(nivel) {
   return { ok: true, nivel: nivel, mes: mesEtiqueta, archivos: archivos, semanas: semanas };
 }
 
+// lee solo las columnas del plan: deja afuera las "Alumno · ..." (los registros de cada mes), que se van sumando
+// a la derecha y harían cada vez más lenta la lectura
+function valoresDelPlan(hoja) {
+  var ultCol = hoja.getLastColumn(), ultFila = hoja.getLastRow();
+  if (!ultCol || !ultFila) return [[]];
+  var encabezado = hoja.getRange(1, 1, 1, ultCol).getValues()[0];
+  var ult = 0;
+  for (var i = 0; i < encabezado.length; i++) {
+    var titulo = String(encabezado[i]).trim();
+    if (titulo && titulo.indexOf("Alumno · ") !== 0) ult = i + 1;
+  }
+  return hoja.getRange(1, 1, ultFila, Math.min(ultCol, Math.max(ult, 7))).getValues();
+}
+
 // columnas fijas: Semana | Dia | Foco | Ejercicio | Series | Reps (fila 1 = encabezado)
 function parsePlanificacion(hoja) {
-  var values = hoja.getDataRange().getValues();
+  var values = valoresDelPlan(hoja);
   var semanas = [], porSemana = {};
   // columnas opcionales a partir de la G, según el título de la fila 1: "Bloque" y "Cargas"/"Peso"
   var colBloque = -1, colCarga = -1, colDesc = -1, colAprox = -1;
