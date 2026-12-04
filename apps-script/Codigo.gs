@@ -1382,22 +1382,25 @@ function pruebaPorcentajes() {
 }
 
 // =============================================================
-// Generador de mesociclo de 6 semanas (queda en una pestaña BORRADOR para revisar; el alumno no la ve)
+// Generador de mesociclo de 4 semanas (queda en una pestaña BORRADOR para revisar; el alumno no la ve)
 // =============================================================
 // Cómo se usa: en la pestaña "Progresión" escribir el nombre del alumno en B2 y correr generarMesociclo().
 var PROGRESION_INICIAL = [
   ["Alumno a generar", "NADIA"],
+  ["Nivel de progreso del alumno (bajo / medio / alto)", "medio"],
   ["Redondear cargas a (kg)", 1],
   ["Arranque % tren inferior", 65],
   ["Arranque % tren superior", 70],
-  ["Subida semanal hombre inferior (puntos)", 4],
-  ["Subida semanal hombre superior (puntos)", 2],
-  ["Subida semanal mujer inferior (puntos)", 3],
-  ["Subida semanal mujer superior (puntos)", 1],
-  ["Descarga (semana 6) vuelve a la carga de la semana", 3]
+  ["Subida semanal inferior, progreso bajo (puntos)", 5],
+  ["Subida semanal inferior, progreso medio (puntos)", 6.5],
+  ["Subida semanal inferior, progreso alto (puntos)", 8],
+  ["Subida semanal superior, progreso bajo (puntos)", 3],
+  ["Subida semanal superior, progreso medio (puntos)", 4.5],
+  ["Subida semanal superior, progreso alto (puntos)", 6],
+  ["Descarga (semana 4) vuelve a la carga de la semana", 2]
 ];
 // semana, series, repeticiones
-var ESQUEMA_MESO = [[1, 4, 10], [2, 4, 9], [3, 4, 8], [4, 4, 7], [5, 4, 6], [6, 3, 8]];
+var ESQUEMA_MESO = [[1, 4, 10], [2, 4, 8], [3, 4, 6], [4, 3, 8]];
 
 function prepararProgresion(libro) {
   var h = libro.getSheetByName("Progresión");
@@ -1424,31 +1427,19 @@ function adivinarTipo(ejercicio, bloque) {
   return "Sin progresión";
 }
 
-function sexoDelAlumno(nombre) {
-  var libro = planillaAlumnos();
-  if (!libro) return "";
-  var v = libro.getSheets()[0].getDataRange().getValues();
-  var buscado = String(nombre).trim().toLowerCase();
-  for (var i = 1; i < v.length; i++) {
-    if (String(v[i][0]).trim().toLowerCase() !== buscado) continue;
-    var s = String((parseJSONSeguro(v[i][5]) || {}).sexo || "").toLowerCase();
-    if (/muj|fem|^f$/.test(s)) return "mujer";
-    if (/hom|mas|var|^m$/.test(s)) return "hombre";
-    return "";
-  }
-  return "";
-}
-
-// Toma la primera semana del plan del alumno y arma las 6 semanas en "BORRADOR <nombre>". No modifica el plan actual.
-function generarMesocicloEn(libro, origen, nombre, sexo) {
+// Toma la primera semana del plan del alumno y arma las 4 semanas en "BORRADOR <nombre>". No modifica el plan actual.
+function generarMesocicloEn(libro, origen, nombre, nivelElegido) {
   prepararMarcas(libro);
   var reglas = {};
   prepararProgresion(libro).getDataRange().getValues().forEach(function (f) { reglas[String(f[0])] = f[1]; });
   function regla(i) { return Number(reglas[PROGRESION_INICIAL[i][0]]); }
-  var redondeo = regla(1) || 1;
-  var arranque = { Inferior: regla(2), Superior: regla(3) };
-  var subida = sexo === "mujer" ? { Inferior: regla(6), Superior: regla(7) } : { Inferior: regla(4), Superior: regla(5) };
-  var semanaDescarga = regla(8) || 3;
+  var nivel = String(nivelElegido || reglas[PROGRESION_INICIAL[1][0]] || "").trim().toLowerCase();
+  var orden = ["bajo", "medio", "alto"].indexOf(nivel);
+  if (orden < 0) throw new Error('El nivel de progreso tiene que ser bajo, medio o alto (Progresión, celda B3). Dice: "' + nivel + '"');
+  var redondeo = regla(2) || 1;
+  var arranque = { Inferior: regla(3), Superior: regla(4) };
+  var subida = { Inferior: regla(5 + orden), Superior: regla(8 + orden) };
+  var semanaDescarga = regla(11) || 2;
 
   var datos = valoresDelPlan(origen);
   var enc = datos[0].map(function (h) { return String(h).trim(); });
@@ -1506,7 +1497,7 @@ function generarMesocicloEn(libro, origen, nombre, sexo) {
   tabla[11] = 71;
   ESQUEMA_MESO.forEach(function (esq) {
     var semana = esq[0], series = esq[1], reps = esq[2];
-    var paso = semana === 6 ? semanaDescarga - 1 : semana - 1;
+    var paso = semana === ESQUEMA_MESO.length ? semanaDescarga - 1 : semana - 1;
     base.forEach(function (orig) {
       var r = orig.slice();
       r[0] = semana;
@@ -1530,7 +1521,7 @@ function generarMesocicloEn(libro, origen, nombre, sexo) {
   hoja.getRange(1, 1, 1, enc.length).setFontWeight("bold");
   hoja.setFrozenRows(1);
   SpreadsheetApp.flush();
-  return { pestana: titulo, filas: filas.length - 1, ejerciciosPorSemana: base.length, marcasPorCargar: faltan.length, aRevisar: revisar, sexo: sexo || "sin dato (se usó hombre)" };
+  return { pestana: titulo, filas: filas.length - 1, ejerciciosPorSemana: base.length, marcasPorCargar: faltan.length, aRevisar: revisar, nivel: nivel };
 }
 
 function generarMesociclo() {
@@ -1539,7 +1530,7 @@ function generarMesociclo() {
   var nombre = String(prepararProgresion(libro).getRange(2, 2).getValue()).trim();
   var origen = buscarHojaPorNombre(libro, nombre);
   if (!origen) throw new Error('No hay una pestaña llamada "' + nombre + '" (escribila en Progresión, celda B2)');
-  Logger.log("Mesociclo generado: " + JSON.stringify(generarMesocicloEn(libro, origen, origen.getName(), sexoDelAlumno(origen.getName()))));
+  Logger.log("Mesociclo generado: " + JSON.stringify(generarMesocicloEn(libro, origen, origen.getName())));
 }
 
 // prueba sobre una copia temporal, sin tocar la planilla real
@@ -1549,7 +1540,7 @@ function pruebaMesociclo() {
   try {
     var copia = real.copyTo(temp);
     var antes = JSON.stringify(parsePlanificacion(copia));
-    var res = generarMesocicloEn(temp, copia, "NADIA", "mujer");
+    var res = generarMesocicloEn(temp, copia, "NADIA", "alto");
     Logger.log("MESO resultado: " + JSON.stringify(res));
     var tipos = temp.getSheetByName("Tipos").getDataRange().getValues().slice(1);
     ["Inferior", "Superior", "Sin progresión"].forEach(function (t) {
@@ -1567,7 +1558,7 @@ function pruebaMesociclo() {
       s.dias.forEach(function (d) { d.ejercicios.forEach(function (e) { if (!x && e.nombre === inf) x = e; }); });
       return x ? x.series + "x" + x.reps + " " + x.carga : "-";
     });
-    Logger.log("MESO " + inf + " (1RM 100, mujer inferior): " + serie.join(" | "));
+    Logger.log("MESO " + inf + " (1RM 100, progreso alto, inferior): " + serie.join(" | "));
     Logger.log("MESO plan original sin cambios: " + (antes === JSON.stringify(parsePlanificacion(copia))));
   } finally {
     DriveApp.getFileById(temp.getId()).setTrashed(true);
