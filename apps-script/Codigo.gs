@@ -1334,7 +1334,7 @@ function activarPorcentajesTodos() {
   var hechas = [];
   libro.getSheets().forEach(function (h) {
     var n = h.getName();
-    if (n === "Marcas" || n === "Tabla %") return;
+    if (n === "Marcas" || n === "Tabla %" || n.indexOf("BORRADOR") === 0) return;
     if (!/^semana/i.test(String(h.getRange(1, 1).getValue()).trim())) return;
     activarPorcentajes(h, n);
     hechas.push(n);
@@ -1376,6 +1376,199 @@ function pruebaPorcentajes() {
     Logger.log("cargas escritas a mano antes: " + JSON.stringify(conCarga));
     Logger.log("cargas escritas a mano después: " + JSON.stringify(conCargaDesp));
     Logger.log("pestañas del libro de prueba: " + libro.getSheets().map(function (h) { return h.getName(); }).join(" | "));
+  } finally {
+    DriveApp.getFileById(temp.getId()).setTrashed(true);
+  }
+}
+
+// =============================================================
+// Generador de mesociclo de 6 semanas (queda en una pestaña BORRADOR para revisar; el alumno no la ve)
+// =============================================================
+// Cómo se usa: en la pestaña "Progresión" escribir el nombre del alumno en B2 y correr generarMesociclo().
+var PROGRESION_INICIAL = [
+  ["Alumno a generar", "NADIA"],
+  ["Redondear cargas a (kg)", 1],
+  ["Arranque % tren inferior", 65],
+  ["Arranque % tren superior", 70],
+  ["Subida semanal hombre inferior (puntos)", 4],
+  ["Subida semanal hombre superior (puntos)", 2],
+  ["Subida semanal mujer inferior (puntos)", 3],
+  ["Subida semanal mujer superior (puntos)", 1],
+  ["Descarga (semana 6) vuelve a la carga de la semana", 3]
+];
+// semana, series, repeticiones
+var ESQUEMA_MESO = [[1, 4, 10], [2, 4, 9], [3, 4, 8], [4, 4, 7], [5, 4, 6], [6, 3, 8]];
+
+function prepararProgresion(libro) {
+  var h = libro.getSheetByName("Progresión");
+  if (!h) {
+    h = libro.insertSheet("Progresión");
+    h.getRange(1, 1, 1, 2).setValues([["Regla", "Valor"]]).setFontWeight("bold");
+    h.getRange(2, 1, PROGRESION_INICIAL.length, 2).setValues(PROGRESION_INICIAL);
+    h.setColumnWidth(1, 330); h.setColumnWidth(2, 120);
+  }
+  var t = libro.getSheetByName("Tipos");
+  if (!t) {
+    t = libro.insertSheet("Tipos");
+    t.getRange(1, 1, 1, 2).setValues([["Ejercicio", "Tipo (Inferior / Superior / Sin progresión)"]]).setFontWeight("bold");
+    t.setColumnWidth(1, 280); t.setColumnWidth(2, 290);
+  }
+  return h;
+}
+
+function adivinarTipo(ejercicio, bloque) {
+  if (/movilidad|a[eé]robico|zona media|core|elongaci/i.test(bloque)) return "Sin progresión";
+  var e = String(ejercicio).toLowerCase();
+  if (/sentadilla|prensa|cu[aá]driceps|isquio|gl[uú]teo|hip thrust|peso muerto|estocada|zancada|gemelo|aductor|abducc|camilla|sill[oó]n|b[uú]lgara|step up/.test(e)) return "Inferior";
+  if (/press|remo |remo$|dorsal|vuelo|face|curl|tr[ií]ceps|b[ií]ceps|dominada|militar|pecho|fondos|jal[oó]n/.test(e)) return "Superior";
+  return "Sin progresión";
+}
+
+function sexoDelAlumno(nombre) {
+  var libro = planillaAlumnos();
+  if (!libro) return "";
+  var v = libro.getSheets()[0].getDataRange().getValues();
+  var buscado = String(nombre).trim().toLowerCase();
+  for (var i = 1; i < v.length; i++) {
+    if (String(v[i][0]).trim().toLowerCase() !== buscado) continue;
+    var s = String((parseJSONSeguro(v[i][5]) || {}).sexo || "").toLowerCase();
+    if (/muj|fem|^f$/.test(s)) return "mujer";
+    if (/hom|mas|var|^m$/.test(s)) return "hombre";
+    return "";
+  }
+  return "";
+}
+
+// Toma la primera semana del plan del alumno y arma las 6 semanas en "BORRADOR <nombre>". No modifica el plan actual.
+function generarMesocicloEn(libro, origen, nombre, sexo) {
+  prepararMarcas(libro);
+  var reglas = {};
+  prepararProgresion(libro).getDataRange().getValues().forEach(function (f) { reglas[String(f[0])] = f[1]; });
+  function regla(i) { return Number(reglas[PROGRESION_INICIAL[i][0]]); }
+  var redondeo = regla(1) || 1;
+  var arranque = { Inferior: regla(2), Superior: regla(3) };
+  var subida = sexo === "mujer" ? { Inferior: regla(6), Superior: regla(7) } : { Inferior: regla(4), Superior: regla(5) };
+  var semanaDescarga = regla(8) || 3;
+
+  var datos = valoresDelPlan(origen);
+  var enc = datos[0].map(function (h) { return String(h).trim(); });
+  function columna(re) { for (var i = 6; i < enc.length; i++) if (re.test(enc[i])) return i; return -1; }
+  var cBloque = columna(/^bloque$/i), cCarga = columna(/^(carga|cargas|peso|pesos|kg)$/i), cPct = enc.indexOf("% 1RM");
+  if (cCarga < 0) { cCarga = enc.length; enc.push("Cargas"); }
+  if (cPct < 0) { cPct = enc.length; enc.push("% 1RM"); }
+
+  // la primera semana del plan actual, con el día y el foco completos en cada fila
+  var base = [], primera = "", dia = "", foco = "", semanaFila = "";
+  for (var i = 1; i < datos.length; i++) {
+    var r = datos[i].slice();
+    var m = /\d+/.exec(String(r[0]));
+    if (m) semanaFila = m[0];
+    if (!String(r[3] || "").trim()) continue;
+    if (!primera) primera = semanaFila;
+    if (semanaFila !== primera) continue;
+    if (String(r[1]).trim()) { dia = r[1]; foco = ""; }
+    if (String(r[2]).trim()) foco = r[2];
+    r[1] = dia; r[2] = foco;
+    while (r.length < enc.length) r.push("");
+    base.push(r);
+  }
+  if (!base.length) throw new Error("el plan de " + nombre + " no tiene ejercicios");
+
+  // tipo de cada ejercicio: lo que diga la pestaña "Tipos"; lo nuevo se agrega con una sugerencia para corregir
+  var hTipos = libro.getSheetByName("Tipos"), tipos = {};
+  hTipos.getDataRange().getValues().slice(1).forEach(function (f) { tipos[String(f[0]).trim().toLowerCase()] = String(f[1]).trim(); });
+  var nuevos = [];
+  base.forEach(function (r) {
+    var ej = String(r[3]).trim(), k = ej.toLowerCase();
+    if (tipos[k] === undefined) { tipos[k] = adivinarTipo(ej, cBloque >= 0 ? String(r[cBloque]) : ""); nuevos.push([ej, tipos[k]]); }
+  });
+  if (nuevos.length) hTipos.getRange(hTipos.getLastRow() + 1, 1, nuevos.length, 2).setValues(nuevos);
+
+  // ejercicios que todavía no están en "Marcas"
+  var marcas = libro.getSheetByName("Marcas");
+  var mv = marcas.getRange(2, 1, 999, 2).getValues(), tiene = {}, libre = 0;
+  mv.forEach(function (f, ix) { if (String(f[0]) !== "") { tiene[String(f[0]).toLowerCase() + "|" + String(f[1]).toLowerCase()] = true; libre = ix + 1; } });
+  var faltan = [], vistos = {};
+  base.forEach(function (r) {
+    var ej = String(r[3]).trim(), k = ej.toLowerCase();
+    if (tipos[k] !== "Sin progresión" && !vistos[k] && !tiene[nombre.toLowerCase() + "|" + k]) faltan.push([nombre, ej]);
+    vistos[k] = true;
+  });
+  if (faltan.length) marcas.getRange(libre + 2, 1, faltan.length, 2).setValues(faltan);
+
+  var titulo = "BORRADOR " + nombre;
+  var viejo = libro.getSheetByName(titulo);
+  if (viejo) libro.deleteSheet(viejo); // solo se reemplaza el borrador anterior
+  var hoja = libro.insertSheet(titulo);
+
+  var filas = [enc], colP = colLetra(cPct + 1), revisar = 0;
+  var tabla = {}; TABLA_PCT.forEach(function (p) { tabla[p[0]] = p[1] * 100; });
+  tabla[11] = 71;
+  ESQUEMA_MESO.forEach(function (esq) {
+    var semana = esq[0], series = esq[1], reps = esq[2];
+    var paso = semana === 6 ? semanaDescarga - 1 : semana - 1;
+    base.forEach(function (orig) {
+      var r = orig.slice();
+      r[0] = semana;
+      var ej = String(r[3]).trim(), tipo = tipos[ej.toLowerCase()];
+      if (tipo === "Inferior" || tipo === "Superior") {
+        var pct = arranque[tipo] + paso * subida[tipo];
+        r[4] = series; r[5] = reps; r[cPct] = pct;
+        if (tabla[reps] && pct > tabla[reps]) revisar++;
+        var n = filas.length + 1; // fila de la hoja
+        var marca = 'MAXIFS(Marcas!$E:$E,Marcas!$A:$A,"' + nombre.replace(/"/g, '""') + '",Marcas!$B:$B,$D' + n + ')';
+        var manual = String(orig[cCarga] || "sin marca").replace(/"/g, '""');
+        r[cCarga] = "=IF(" + marca + '=0,"' + manual + '",ROUND(' + marca + "*" + colP + n + "/100/" + redondeo + ",0)*" + redondeo + '&"kg")';
+      } else {
+        r[cPct] = "";
+      }
+      filas.push(r);
+    });
+  });
+  if (filas.length > hoja.getMaxRows()) hoja.insertRowsAfter(hoja.getMaxRows(), filas.length - hoja.getMaxRows());
+  hoja.getRange(1, 1, filas.length, enc.length).setValues(filas); // setValues respeta las fórmulas que empiezan con "="
+  hoja.getRange(1, 1, 1, enc.length).setFontWeight("bold");
+  hoja.setFrozenRows(1);
+  SpreadsheetApp.flush();
+  return { pestana: titulo, filas: filas.length - 1, ejerciciosPorSemana: base.length, marcasPorCargar: faltan.length, aRevisar: revisar, sexo: sexo || "sin dato (se usó hombre)" };
+}
+
+function generarMesociclo() {
+  var libro = planillaPersonalizada();
+  prepararMarcas(libro);
+  var nombre = String(prepararProgresion(libro).getRange(2, 2).getValue()).trim();
+  var origen = buscarHojaPorNombre(libro, nombre);
+  if (!origen) throw new Error('No hay una pestaña llamada "' + nombre + '" (escribila en Progresión, celda B2)');
+  Logger.log("Mesociclo generado: " + JSON.stringify(generarMesocicloEn(libro, origen, origen.getName(), sexoDelAlumno(origen.getName()))));
+}
+
+// prueba sobre una copia temporal, sin tocar la planilla real
+function pruebaMesociclo() {
+  var real = buscarHojaPorNombre(planillaPersonalizada(), "NADIA");
+  var temp = SpreadsheetApp.create("TEMP prueba mesociclo");
+  try {
+    var copia = real.copyTo(temp);
+    var antes = JSON.stringify(parsePlanificacion(copia));
+    var res = generarMesocicloEn(temp, copia, "NADIA", "mujer");
+    Logger.log("MESO resultado: " + JSON.stringify(res));
+    var tipos = temp.getSheetByName("Tipos").getDataRange().getValues().slice(1);
+    ["Inferior", "Superior", "Sin progresión"].forEach(function (t) {
+      Logger.log("MESO " + t + ": " + tipos.filter(function (f) { return f[1] === t; }).map(function (f) { return f[0]; }).join(", "));
+    });
+    var inf = tipos.filter(function (f) { return f[1] === "Inferior"; })[0][0];
+    var marcas = temp.getSheetByName("Marcas");
+    var mv = marcas.getRange(2, 2, 300, 1).getValues();
+    for (var i = 0; i < mv.length; i++) if (mv[i][0] === inf) { marcas.getRange(i + 2, 3, 1, 2).setValues([[5, 87]]); break; } // 1RM = 100
+    SpreadsheetApp.flush();
+    var plan = parsePlanificacion(temp.getSheetByName("BORRADOR NADIA"));
+    Logger.log("MESO semanas: " + plan.length + " | días por semana: " + plan.map(function (s) { return s.dias.length; }).join(","));
+    var serie = plan.map(function (s) {
+      var x = null;
+      s.dias.forEach(function (d) { d.ejercicios.forEach(function (e) { if (!x && e.nombre === inf) x = e; }); });
+      return x ? x.series + "x" + x.reps + " " + x.carga : "-";
+    });
+    Logger.log("MESO " + inf + " (1RM 100, mujer inferior): " + serie.join(" | "));
+    Logger.log("MESO plan original sin cambios: " + (antes === JSON.stringify(parsePlanificacion(copia))));
   } finally {
     DriveApp.getFileById(temp.getId()).setTrashed(true);
   }
